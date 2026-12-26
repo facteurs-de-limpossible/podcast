@@ -1,0 +1,22 @@
+name: Vérifier la connexion aux comptes
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["verifier_comptes.py", ".github/workflows/verifier-comptes.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  verifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 verifier_comptes.py
