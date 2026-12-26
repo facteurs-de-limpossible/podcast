@@ -375,20 +375,32 @@ class YouTube:
         return v
 
     def ranger(self, v, miniature):
-        """Liste de lecture et miniature : utiles, mais un refus ici ne doit pas faire renvoyer la vidéo."""
-        try:
-            if not self.etat.get("liste_youtube"):
-                self.etat["liste_youtube"] = self.json("POST", "/youtube/v3/playlists?part=snippet,status", {
-                    "snippet": {"title": TITRE, "description": f"{PRESENTATION}\n\n{MENTION}", "defaultLanguage": "fr"}, "status": {"privacyStatus": "public"}})["id"]
-            self.json("POST", "/youtube/v3/playlistItems?part=snippet", {"snippet": {"playlistId": self.etat["liste_youtube"],
-                      "resourceId": {"kind": "youtube#video", "videoId": v}}})
-        except Refus as ex:
-            print("  liste de lecture :", ex)
+        """Miniature et liste de lecture : utiles, mais un refus ici ne doit pas faire renvoyer la vidéo."""
         try:
             appel("POST", GOOGLE + f"/upload/youtube/v3/thumbnails/set?videoId={v}", miniature.read_bytes(),
                   {**self.e, "Content-Type": "image/jpeg"})
         except Refus as ex:
             print("  miniature :", ex)
+        self.etat.setdefault("a_ranger", []).append(v)
+        self.completer_liste()
+
+    def completer_liste(self):
+        """Met dans la liste de lecture les vidéos qui n'y sont pas encore. Un refus est retenté au passage suivant."""
+        try:
+            if not self.etat.get("liste_youtube"):
+                self.etat["liste_youtube"] = self.json("POST", "/youtube/v3/playlists?part=snippet,status", {
+                    "snippet": {"title": TITRE, "description": f"{PRESENTATION}\n\n{MENTION}", "defaultLanguage": "fr"}, "status": {"privacyStatus": "public"}})["id"]
+                time.sleep(PAUSE)  # une liste toute neuve refuse parfois la première vidéo
+            liste = self.etat["liste_youtube"]
+            while self.etat.get("a_ranger"):
+                v = self.etat["a_ranger"][0]
+                if not appel("GET", GOOGLE + f"/youtube/v3/playlistItems?part=id&playlistId={liste}&videoId={v}", entetes=self.e).get("items"):
+                    self.json("POST", "/youtube/v3/playlistItems?part=snippet", {"snippet": {"playlistId": liste,
+                              "resourceId": {"kind": "youtube#video", "videoId": v}}})
+                self.etat["a_ranger"].pop(0)
+                print("  liste de lecture :", v, "ajoutée")
+        except Refus as ex:
+            print("  liste de lecture, à reprendre au prochain passage :", ex)
 
     def court(self, n):
         c = CHAPITRES[n]
@@ -513,6 +525,14 @@ def diffuser():
         except (Refus, KeyError, OSError) as ex:
             rates.append("bande-annonce")
             print(f"ÉCHEC youtube, bande-annonce : {masquer(str(ex))}")
+    if "youtube" in actives and etat.get("a_ranger"):
+        try:
+            if "google" not in clients:
+                clients["google"] = YouTube(etat)
+            clients["google"].completer_liste()
+            ecrire_etat(etat)
+        except (Refus, KeyError) as ex:
+            print("  liste de lecture :", masquer(str(ex)))
     for p in PLATEFORMES:
         if p not in actives:
             continue
