@@ -28,6 +28,7 @@ ICI = Path(__file__).resolve().parent
 SITE, VIDEOS = ICI / "_site", ICI / "_videos"
 ETAT = ICI / "donnees/etat.json"
 TITRE = "Les Facteurs de l'Impossible"
+TITRE_FLUX = f"{TITRE} - Histoire pour enfants"  # nom dans les applis : les parents cherchent ces mots
 DEBIT = 96000  # les MP3 sont tous à 96 kbit/s constants
 MENTION = ("Une histoire imaginée en famille et écrite avec l'aide d'une intelligence artificielle. "
            "Les voix sont des voix de synthèse et les images sont générées par IA.")
@@ -196,7 +197,7 @@ def construire_site(etat, extraits_heberges):
     flux = f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0">
 <channel>
-<title>{escape(TITRE)}</title>
+<title>{escape(TITRE_FLUX)}</title>
 <link>{BASE}/</link>
 <atom:link href="{BASE}/feed.xml" rel="self" type="application/rss+xml"/>
 <language>fr</language>
