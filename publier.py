@@ -36,6 +36,8 @@ PRESENTATION = ("Lino Pastille est le pire apprenti facteur de l'univers. Le jou
                 "Leur mission : livrer une lettre dont personne ne connaît le destinataire. Une grande saga audio en 100 chapitres, "
                 "drôle et pleine d'aventures, à écouter en famille à partir de 7 ans.")
 MOTS = "#podcast #histoirepourenfants #podcastenfant #histoiredusoir #aventure"
+# YouTube raccourcit les liens et ne les rend pas toujours cliquables : le nom à chercher suffit pour nous trouver
+ECOUTER = f"À écouter aussi sans écran : cherchez « {TITRE} » dans votre appli de podcast."
 PLATEFORMES = ("youtube", "shorts", "instagram", "facebook")
 
 GOOGLE = os.environ.get("BASE_GOOGLE", "https://www.googleapis.com")
@@ -364,13 +366,13 @@ class YouTube:
     def long(self, n):
         c = CHAPITRES[n]
         v = self.envoyer(VIDEOS / f"chapitre_{n:03d}.mp4", f"Chapitre {n} : {c['titre']} | {TITRE}",
-                         f"{c['accroche']}\n\n{PRESENTATION}\n\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+                         f"{c['accroche']}\n\n{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
         self.ranger(v, VIDEOS / f"miniature_chapitre_{n:03d}.jpg")
         return v
 
     def bande_annonce(self):
         v = self.envoyer(VIDEOS / "bande_annonce.mp4", f"Bande-annonce | {TITRE}",
-                         f"{PRESENTATION}\n\nUn chapitre par jour, en podcast et ici : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+                         f"{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
         self.ranger(v, VIDEOS / "miniature_bande_annonce.jpg")
         return v
 
