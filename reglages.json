@@ -4,6 +4,7 @@
   "auteur": "Les Facteurs de l'Impossible",
   "date_debut": "2027-01-11",
   "chapitres_le_premier_jour": 3,
+  "rythme": ["mercredi", "samedi"],
   "heure_utc": "16:30",
   "maximum_par_passage": {
     "youtube": 3,
@@ -17,5 +18,5 @@
     "YouTube": "https://www.youtube.com/@LesFacteursdelImpossible",
     "Instagram": ""
   },
-  "soutien": ""
+  "soutien": {"Faire un don": "", "Écouter toute l'histoire dès maintenant": ""}
 }

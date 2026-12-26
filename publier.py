@@ -38,6 +38,7 @@ PRESENTATION = ("Lino Pastille est le pire apprenti facteur de l'univers. Le jou
 MOTS = "#podcast #histoirepourenfants #podcastenfant #histoiredusoir #aventure"
 # YouTube raccourcit les liens et ne les rend pas toujours cliquables : le nom à chercher suffit pour nous trouver
 ECOUTER = f"À écouter aussi sans écran : cherchez « {TITRE} » dans votre appli de podcast."
+JOURS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
 PLATEFORMES = ("youtube", "shorts", "instagram", "facebook")
 
 GOOGLE = os.environ.get("BASE_GOOGLE", "https://www.googleapis.com")
@@ -57,6 +58,12 @@ CHAPITRES = {c["n"]: c for c in lire("donnees/chapitres.json", [])}
 ARCS = lire("donnees/arcs.json", [])
 EXTRAITS = {int(k): v for k, v in lire("donnees/extraits.json", {}).items()}
 BASE = REGLAGES["site"].rstrip("/")
+
+
+def soutien():
+    """Les liens de soutien, adressés aux parents, à la fin des descriptions."""
+    x = "\n".join(f"{k} : {u}" for k, u in REGLAGES["soutien"].items() if u)
+    return f"\n\nPour les parents qui veulent nous aider :\n{x}" if x else ""
 
 
 def lire_etat():
@@ -88,11 +95,22 @@ def maintenant():
 # ---------------------------------------------------------------- calendrier
 
 def ajouter_sorties(etat, t):
-    """Un chapitre par jour, trois le premier jour. Un jour manqué décale simplement la suite."""
-    jour = t.date().isoformat()
-    if jour < REGLAGES["date_debut"] or jour in {s[:10] for s in etat["sorties"].values()}:
+    """Trois chapitres le premier jour, puis un à chaque jour prévu (reglages.json, "rythme"). Un jour manqué est rattrapé le lendemain.
+
+    "rythme" : une liste de jours, ["mercredi", "samedi"], ou un nombre de jours entre deux chapitres, 4."""
+    jour = t.date()
+    if jour.isoformat() < REGLAGES["date_debut"]:
         return []
     fait = len(etat["sorties"])
+    if fait:
+        dernier = dt.date.fromisoformat(max(etat["sorties"].values())[:10])
+        rythme = REGLAGES["rythme"]
+        if isinstance(rythme, int):
+            prochain = dernier + dt.timedelta(days=rythme)
+        else:
+            prochain = next(j for j in (dernier + dt.timedelta(days=i) for i in range(1, 8)) if JOURS[j.weekday()] in rythme)
+        if jour < prochain:
+            return []
     combien = REGLAGES["chapitres_le_premier_jour"] if fait == 0 else 1
     nouveaux = [n for n in range(fait + 1, fait + combien + 1) if n in CHAPITRES]
     for i, n in enumerate(nouveaux):
@@ -134,7 +152,7 @@ def annonce():
 
 def fiche(etat, titre, texte, fichier, guid, date, image, **plus):
     taille = (SITE / fichier).stat().st_size
-    p = f"{texte}\n\n{MENTION}"
+    p = f"{texte}{soutien()}\n\n{MENTION}"
     x = [f"<title>{escape(titre)}</title>",
          f"<description>{escape(p)}</description>",
          f'<enclosure url="{BASE}/{fichier}" length="{taille}" type="audio/mpeg"/>',
@@ -209,8 +227,9 @@ a{color:#ffd98a}article{border-top:1px solid #3a3566;padding:18px 0}audio{width:
 def pages_html(etat):
     e = html.escape
     liens = "".join(f'<a href="{e(u)}">{e(k)}</a>' for k, u in REGLAGES["liens"].items() if u)
-    if REGLAGES["soutien"]:
-        liens += f'<a href="{e(REGLAGES["soutien"])}">Soutenir l\'aventure</a>'
+    aide = "".join(f'<a href="{e(u)}">{e(k)}</a>' for k, u in REGLAGES["soutien"].items() if u)
+    if aide:
+        aide = f"<article><h2>Pour les parents</h2><p>Le podcast est gratuit. Si vous voulez nous aider à continuer :</p><nav>{aide}</nav></article>"
     eps = "".join(f'<article><h2>Chapitre {n} : {e(CHAPITRES[int(n)]["titre"])}</h2><p>{e(CHAPITRES[int(n)]["accroche"])}</p>'
                   f'<audio controls preload="none" src="audio/{int(n):03d}.mp3"></audio></article>' for n in etat["sorties"])
     if not eps:
@@ -218,7 +237,7 @@ def pages_html(etat):
     (SITE / "index.html").write_text(
         f'{STYLE}<title>{e(TITRE)}</title><meta name="description" content="{e(PRESENTATION)}"><link rel="alternate" type="application/rss+xml" href="feed.xml">'
         f'<main><img src="pochette.jpg" alt="Pochette du podcast"><h1>{e(TITRE)}</h1><p>{e(PRESENTATION)}</p><nav>{liens}<a href="feed.xml">Flux RSS</a></nav>'
-        f'{eps}<small>{e(MENTION)} <a href="confidentialite.html">Confidentialité</a></small></main></html>', "utf8")
+        f'{aide}{eps}<small>{e(MENTION)} <a href="confidentialite.html">Confidentialité</a></small></main></html>', "utf8")
     (SITE / "confidentialite.html").write_text(
         f'{STYLE}<title>Confidentialité</title><main><h1>Confidentialité</h1><p>Ce site ne demande aucune information, ne pose aucun cookie et ne mesure pas '
         f"l'audience. Il est hébergé par GitHub Pages, qui peut enregistrer l'adresse IP des visiteurs pour des raisons de sécurité.</p>"
@@ -280,7 +299,23 @@ def video_large(nom, arc, son, surtitre, titre):
         [(0.6, 7.5, "N", f"{{\\fad(600,900)}}{surtitre}"), (0.9, 7.5, "T", f"{{\\fad(600,900)}}{insecables(titre)}")])
     ffmpeg("-i", fond, "-vf", incruster(t), *X264, VIDEOS / "debut.mp4")
     ffmpeg("-i", fond, *X264, VIDEOS / "boucle.mp4")
-    (VIDEOS / "liste.txt").write_text("file 'debut.mp4'\n" + "file 'boucle.mp4'\n" * int(duree // 24 + 1), "utf8")
+    morceaux = ["debut"] + ["boucle"] * int(duree // 24)
+    # l'invitation à s'abonner : 8 secondes au début, puis pendant les 15 dernières (pas d'écran de fin YouTube sur les vidéos pour enfants)
+    k = len(morceaux) - 1
+    debut_fin = duree - 15
+    invitations = {1: (10, 18)} if k > 3 else {}
+    for i in {int(debut_fin // 24), k}:
+        invitations[i] = (max(debut_fin - i * 24, -1), 25)
+    for i, (a0, b0) in invitations.items():
+        if i == 0:
+            continue  # vidéo trop courte : le titre occupe déjà cette partie
+        x = VIDEOS / f"abonnement_{i}.ass"
+        fondu = f"{{\\fad({500 if a0 >= 0 else 0},{500 if b0 <= 24 else 0})}}"
+        ass(x, 1920, 1080, [("P", 50, "&H008AD9FF", 5, 2, 120, 262), ("A", 80, "&H00D6F3FF", 7, 8, 120, 828)],
+            [(a0, b0, "P", fondu + "Pour ne pas rater la suite"), (a0, b0, "A", fondu + "Abonnez-vous à la chaîne, en famille\u00a0!")])
+        ffmpeg("-i", fond, "-vf", incruster(x), *X264, VIDEOS / f"abonnement_{i}.mp4")
+        morceaux[i] = f"abonnement_{i}"
+    (VIDEOS / "liste.txt").write_text("".join(f"file '{m}.mp4'\n" for m in morceaux), "utf8")
     ffmpeg("-f", "concat", "-i", VIDEOS / "liste.txt", "-i", son, "-map", "0:v", "-map", "1:a", "-c:v", "copy",
            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-t", f"{duree:.2f}", "-movflags", "+faststart", sortie)
     # miniature : le même titre, au moment où il est bien affiché
@@ -297,7 +332,7 @@ def video_courte(n):
     ass(t, 1080, 1920, [("C", 38, "&H00FFE2E9", 3, 8, 60, 278), ("S", 72, "&H00D6F3FF", 6, 2, 100, 470), ("F", 46, "&H008AD9FF", 5, 2, 80, 372)],
         [(0, d, "C", insecables(f"Chapitre {n} · {c['titre']}"))]
         + [(x - e["debut"], y - e["debut"], "S", insecables(s)) for x, y, s in e["lignes"]]
-        + [(d - 5, d, "F", "{\\fad(400,0)}Le chapitre entier est en podcast")])
+        + [(d - 5, d, "F", "{\\fad(400,0)}Le chapitre entier est en podcast\\NAbonnez-vous pour la suite")])
     ffmpeg("-stream_loop", "-1", "-i", ICI / "fonds" / f"arc_{a['num']}_court.mp4", "-ss", e["debut"], "-i", ICI / f"audio/{n:03d}.mp3",
            "-map", "0:v", "-map", "1:a", "-vf", incruster(t), "-af", f"afade=t=in:d=0.08,afade=t=out:st={d - .3:.2f}:d=0.3",
            *(x for x in X264 if x != "-an"), "-flags", "+cgop", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-t", f"{d:.2f}",
@@ -366,13 +401,13 @@ class YouTube:
     def long(self, n):
         c = CHAPITRES[n]
         v = self.envoyer(VIDEOS / f"chapitre_{n:03d}.mp4", f"Chapitre {n} : {c['titre']} | {TITRE}",
-                         f"{c['accroche']}\n\n{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+                         f"{c['accroche']}\n\n{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/{soutien()}\n\n{MENTION}\n\n{MOTS}")
         self.ranger(v, VIDEOS / f"miniature_chapitre_{n:03d}.jpg")
         return v
 
     def bande_annonce(self):
         v = self.envoyer(VIDEOS / "bande_annonce.mp4", f"Bande-annonce | {TITRE}",
-                         f"{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+                         f"{PRESENTATION}\n\n{ECOUTER}\nTous les chapitres : {BASE}/{soutien()}\n\n{MENTION}\n\n{MOTS}")
         self.ranger(v, VIDEOS / "miniature_bande_annonce.jpg")
         return v
 
