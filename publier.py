@@ -264,22 +264,25 @@ def incruster(fichier_ass):
 
 
 def video_longue(n):
-    """Le chapitre entier en 16:9 : un passage avec le titre, puis le fond en boucle, sans tout ré-encoder."""
-    sortie = VIDEOS / f"chapitre_{n:03d}.mp4"
-    c, a = CHAPITRES[n], arc_de(n)
-    fond = ICI / "fonds" / f"arc_{a['num']}_long.mp4"
-    son = SITE / f"audio/{n:03d}.mp3"
+    c = CHAPITRES[n]
+    return video_large(f"chapitre_{n:03d}", arc_de(n)["num"], SITE / f"audio/{n:03d}.mp3", f"Chapitre {n}", c["titre"])
+
+
+def video_large(nom, arc, son, surtitre, titre):
+    """Le son entier en 16:9 : un passage avec le titre, puis le fond en boucle, sans tout ré-encoder."""
+    sortie = VIDEOS / f"{nom}.mp4"
+    fond = ICI / "fonds" / f"arc_{arc}_long.mp4"
     duree = son.stat().st_size * 8 / DEBIT
-    t = VIDEOS / f"titre_{n:03d}.ass"
+    t = VIDEOS / f"titre_{nom}.ass"
     ass(t, 1920, 1080, [("N", 58, "&H008AD9FF", 5, 2, 120, 560), ("T", 104, "&H00D6F3FF", 7, 8, 160, 540)],
-        [(0.6, 7.5, "N", f"{{\\fad(600,900)}}Chapitre {n}"), (0.9, 7.5, "T", f"{{\\fad(600,900)}}{insecables(c['titre'])}")])
+        [(0.6, 7.5, "N", f"{{\\fad(600,900)}}{surtitre}"), (0.9, 7.5, "T", f"{{\\fad(600,900)}}{insecables(titre)}")])
     ffmpeg("-i", fond, "-vf", incruster(t), *X264, VIDEOS / "debut.mp4")
     ffmpeg("-i", fond, *X264, VIDEOS / "boucle.mp4")
     (VIDEOS / "liste.txt").write_text("file 'debut.mp4'\n" + "file 'boucle.mp4'\n" * int(duree // 24 + 1), "utf8")
     ffmpeg("-f", "concat", "-i", VIDEOS / "liste.txt", "-i", son, "-map", "0:v", "-map", "1:a", "-c:v", "copy",
            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-t", f"{duree:.2f}", "-movflags", "+faststart", sortie)
     # miniature : le même titre, au moment où il est bien affiché
-    ffmpeg("-ss", "3", "-i", VIDEOS / "debut.mp4", "-frames:v", "1", "-vf", "scale=1280:720", "-q:v", "3", VIDEOS / f"miniature_{n:03d}.jpg")
+    ffmpeg("-ss", "3", "-i", VIDEOS / "debut.mp4", "-frames:v", "1", "-vf", "scale=1280:720", "-q:v", "3", VIDEOS / f"miniature_{nom}.jpg")
     return sortie
 
 
@@ -362,7 +365,17 @@ class YouTube:
         c = CHAPITRES[n]
         v = self.envoyer(VIDEOS / f"chapitre_{n:03d}.mp4", f"Chapitre {n} : {c['titre']} | {TITRE}",
                          f"{c['accroche']}\n\n{PRESENTATION}\n\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
-        # rangement et miniature : utiles, mais un refus ici ne doit pas faire renvoyer la vidéo
+        self.ranger(v, VIDEOS / f"miniature_chapitre_{n:03d}.jpg")
+        return v
+
+    def bande_annonce(self):
+        v = self.envoyer(VIDEOS / "bande_annonce.mp4", f"Bande-annonce | {TITRE}",
+                         f"{PRESENTATION}\n\nUn chapitre par jour, en podcast et ici : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+        self.ranger(v, VIDEOS / "miniature_bande_annonce.jpg")
+        return v
+
+    def ranger(self, v, miniature):
+        """Liste de lecture et miniature : utiles, mais un refus ici ne doit pas faire renvoyer la vidéo."""
         try:
             if not self.etat.get("liste_youtube"):
                 self.etat["liste_youtube"] = self.json("POST", "/youtube/v3/playlists?part=snippet,status", {
@@ -372,11 +385,10 @@ class YouTube:
         except Refus as ex:
             print("  liste de lecture :", ex)
         try:
-            appel("POST", GOOGLE + f"/upload/youtube/v3/thumbnails/set?videoId={v}", (VIDEOS / f"miniature_{n:03d}.jpg").read_bytes(),
+            appel("POST", GOOGLE + f"/upload/youtube/v3/thumbnails/set?videoId={v}", miniature.read_bytes(),
                   {**self.e, "Content-Type": "image/jpeg"})
         except Refus as ex:
             print("  miniature :", ex)
-        return v
 
     def court(self, n):
         c = CHAPITRES[n]
@@ -478,6 +490,9 @@ def preparer():
         video_courte(n)
     construire_site(etat, en_attente(etat, "instagram") if "instagram" in actives else [])
     if "youtube" in actives:
+        if not etat.get("bande_annonce_youtube") and ARCS:
+            # sans la phrase d'annonce, qui va changer : une vidéo YouTube ne se remplace pas ; les voix IA sont signalées par l'étiquette et la description
+            video_large("bande_annonce", "1", ICI / "ressources/bande-annonce.mp3", "Bande-annonce", "La grande aventure commence")
         for n in en_attente(etat, "youtube"):
             video_longue(n)
     ecrire_etat(etat)
@@ -489,6 +504,15 @@ def diffuser():
     actives = configurees()
     rates = []
     clients = {}
+    if "youtube" in actives and (VIDEOS / "bande_annonce.mp4").exists() and not etat.get("bande_annonce_youtube"):
+        try:
+            clients["google"] = YouTube(etat)
+            etat["bande_annonce_youtube"] = clients["google"].bande_annonce()
+            ecrire_etat(etat)
+            print("youtube : bande-annonce publiée")
+        except (Refus, KeyError, OSError) as ex:
+            rates.append("bande-annonce")
+            print(f"ÉCHEC youtube, bande-annonce : {masquer(str(ex))}")
     for p in PLATEFORMES:
         if p not in actives:
             continue
