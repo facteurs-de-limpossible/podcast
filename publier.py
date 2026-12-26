@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Robot de publication des Facteurs de l'Impossible.
+
+  python publier.py verifier    contrôle que tous les fichiers sont là
+  python publier.py preparer    ajoute le chapitre du jour, construit le site, le flux et les vidéos
+  python publier.py diffuser    envoie les vidéos sur YouTube, Instagram et Facebook
+
+Bibliothèque standard de Python et ffmpeg, rien d'autre. Lancé chaque jour par GitHub Actions
+(.github/workflows/publier.yml). Les jetons sont lus dans l'environnement, jamais affichés.
+"""
+import datetime as dt
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from email.utils import format_datetime
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+ICI = Path(__file__).resolve().parent
+SITE, VIDEOS = ICI / "_site", ICI / "_videos"
+ETAT = ICI / "donnees/etat.json"
+TITRE = "Les Facteurs de l'Impossible"
+DEBIT = 96000  # les MP3 sont tous à 96 kbit/s constants
+MENTION = ("Une histoire imaginée en famille et écrite avec l'aide d'une intelligence artificielle. "
+           "Les voix sont des voix de synthèse et les images sont générées par IA.")
+PRESENTATION = ("Lino Pastille est le pire apprenti facteur de l'univers. Le jour où une lettre au timbre noir lui tombe du ciel, "
+                "il embarque avec Colis, une boîte en carton qui râle, et Capucine, qui répare des trains volants à coups de clé. "
+                "Leur mission : livrer une lettre dont personne ne connaît le destinataire. Une grande saga audio en 100 chapitres, "
+                "drôle et pleine d'aventures, à écouter en famille à partir de 7 ans.")
+MOTS = "#podcast #histoirepourenfants #podcastenfant #histoiredusoir #aventure"
+PLATEFORMES = ("youtube", "shorts", "instagram", "facebook")
+
+GOOGLE = os.environ.get("BASE_GOOGLE", "https://www.googleapis.com")
+GOOGLE_JETON = os.environ.get("BASE_GOOGLE_JETON", "https://oauth2.googleapis.com/token")
+META = os.environ.get("BASE_META", "https://graph.facebook.com/v27.0")
+META_ENVOI = os.environ.get("BASE_META_ENVOI", "https://rupload.facebook.com/video-upload/v27.0")
+PAUSE = float(os.environ.get("PAUSE", "15"))
+
+
+def lire(p, defaut=None):
+    f = ICI / p
+    return defaut if defaut is not None and not f.exists() else json.loads(f.read_text("utf8"))
+
+
+REGLAGES = lire("reglages.json")
+CHAPITRES = {c["n"]: c for c in lire("donnees/chapitres.json", [])}
+ARCS = lire("donnees/arcs.json", [])
+EXTRAITS = {int(k): v for k, v in lire("donnees/extraits.json", {}).items()}
+BASE = REGLAGES["site"].rstrip("/")
+
+
+def lire_etat():
+    if ETAT.exists():
+        return json.loads(ETAT.read_text("utf8"))
+    return {"sorties": {}, "envois": {p: {} for p in PLATEFORMES}, "liste_youtube": ""}
+
+
+def ecrire_etat(e):
+    tmp = ETAT.with_suffix(".tmp")
+    tmp.write_text(json.dumps(e, ensure_ascii=False, indent=1), "utf8")
+    tmp.replace(ETAT)
+
+
+def arc_de(n):
+    return next(a for a in ARCS if a["debut"] <= n <= a["fin"])
+
+
+def ffmpeg(*a):
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *map(str, a)], check=True)
+
+
+def maintenant():
+    m = os.environ.get("DATE_ESSAI")
+    return dt.datetime.fromisoformat(m).replace(tzinfo=dt.timezone.utc) if m else dt.datetime.now(dt.timezone.utc)
+
+
+# ---------------------------------------------------------------- calendrier
+
+def ajouter_sorties(etat, t):
+    """Un chapitre par jour, trois le premier jour. Un jour manqué décale simplement la suite."""
+    jour = t.date().isoformat()
+    if jour < REGLAGES["date_debut"] or jour in {s[:10] for s in etat["sorties"].values()}:
+        return []
+    fait = len(etat["sorties"])
+    combien = REGLAGES["chapitres_le_premier_jour"] if fait == 0 else 1
+    nouveaux = [n for n in range(fait + 1, fait + combien + 1) if n in CHAPITRES]
+    for i, n in enumerate(nouveaux):
+        # une minute d'écart, pour que les applis gardent le bon ordre
+        etat["sorties"][str(n)] = (t - dt.timedelta(minutes=len(nouveaux) - i)).isoformat(timespec="seconds")
+    return nouveaux
+
+
+def en_attente(etat, plateforme):
+    faits = etat["envois"].setdefault(plateforme, {})
+    reste = [int(n) for n in etat["sorties"] if n not in faits]
+    return sorted(reste)[:REGLAGES["maximum_par_passage"][plateforme]]
+
+
+def configurees():
+    p = []
+    if all(os.environ.get(k) for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")):
+        p += ["youtube", "shorts"]
+    if os.environ.get("META_JETON_PAGE"):
+        p += ["instagram", "facebook"]
+    return p
+
+
+# ---------------------------------------------------------------- audio et flux
+
+def annonce():
+    """La phrase enregistrée par la famille, mise au format exact des chapitres."""
+    source = next((f for f in sorted((ICI / "ressources").glob("annonce.*"))), None)
+    if not source:
+        return b""
+    sortie = VIDEOS / "annonce.mp3"
+    if not sortie.exists():
+        VIDEOS.mkdir(exist_ok=True)
+        ffmpeg("-i", source, "-af", "silenceremove=start_periods=1:start_threshold=-45dB,loudnorm=I=-16:TP=-1.5,apad=pad_dur=0.6",
+               "-map", "0:a", "-map_metadata", "-1", "-ac", "1", "-ar", "44100", "-c:a", "libmp3lame", "-b:a", "96k",
+               "-write_xing", "0", "-id3v2_version", "0", sortie)
+    return sortie.read_bytes()
+
+
+def fiche(etat, titre, texte, fichier, guid, date, image, **plus):
+    taille = (SITE / fichier).stat().st_size
+    p = f"{texte}\n\n{MENTION}"
+    x = [f"<title>{escape(titre)}</title>",
+         f"<description>{escape(p)}</description>",
+         f'<enclosure url="{BASE}/{fichier}" length="{taille}" type="audio/mpeg"/>',
+         f'<guid isPermaLink="false">{guid}</guid>',
+         f"<pubDate>{format_datetime(date)}</pubDate>",
+         f"<itunes:duration>{round(taille * 8 / DEBIT)}</itunes:duration>",
+         "<itunes:explicit>false</itunes:explicit>",
+         f'<itunes:image href="{BASE}/{image}"/>']
+    x += [f"<itunes:{k}>{v}</itunes:{k}>" for k, v in plus.items()]
+    return "<item>" + "".join(x) + "</item>"
+
+
+def construire_site(etat, extraits_heberges):
+    shutil.rmtree(SITE, ignore_errors=True)
+    for d in ("audio", "images", "extraits"):
+        (SITE / d).mkdir(parents=True)
+    shutil.copy(ICI / "ressources/pochette.jpg", SITE / "pochette.jpg")
+    intro = annonce()
+    fiches = []
+
+    # bande-annonce : la fin du chapitre 1, pour que le podcast existe avant le lancement
+    (SITE / "audio/bande-annonce.mp3").write_bytes(intro + (ICI / "ressources/bande-annonce.mp3").read_bytes())
+    d0 = etat.setdefault("bande_annonce", maintenant().isoformat(timespec="seconds"))
+    fiches.append((d0, fiche(etat, "Bientôt : la grande aventure commence", PRESENTATION, "audio/bande-annonce.mp3",
+                             "facteurs-impossible-bande-annonce", dt.datetime.fromisoformat(d0), "pochette.jpg", episodeType="trailer")))
+    for k, date in etat["sorties"].items():
+        n = int(k)
+        c, a = CHAPITRES[n], arc_de(n)
+        f = f"audio/{n:03d}.mp3"
+        with open(SITE / f, "wb") as s:
+            s.write(intro)
+            s.write((ICI / f).read_bytes())
+        im = f"images/arc_{a['num']}.jpg"
+        if not (SITE / im).exists():
+            shutil.copy(ICI / "ressources" / f"arc_{a['num']}.jpg", SITE / im)
+        fiches.append((date, fiche(etat, f"Chapitre {n} : {c['titre']}", c["accroche"], f, f"facteurs-impossible-{n:03d}",
+                                   dt.datetime.fromisoformat(date), im, episodeType="full", episode=n, season=1)))
+    for n in extraits_heberges:
+        shutil.copy(VIDEOS / f"extrait_{n:03d}.mp4", SITE / f"extraits/{n:03d}.mp4")
+    fiches.sort(key=lambda x: x[0], reverse=True)
+    flux = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0">
+<channel>
+<title>{escape(TITRE)}</title>
+<link>{BASE}/</link>
+<atom:link href="{BASE}/feed.xml" rel="self" type="application/rss+xml"/>
+<language>fr</language>
+<description>{escape(PRESENTATION + chr(10) * 2 + MENTION)}</description>
+<copyright>© {maintenant().year} {escape(REGLAGES['auteur'])}</copyright>
+<itunes:author>{escape(REGLAGES['auteur'])}</itunes:author>
+<itunes:owner><itunes:name>{escape(REGLAGES['auteur'])}</itunes:name><itunes:email>{escape(REGLAGES['email'])}</itunes:email></itunes:owner>
+<itunes:image href="{BASE}/pochette.jpg"/>
+<itunes:category text="Kids &amp; Family"><itunes:category text="Stories for Kids"/></itunes:category>
+<itunes:category text="Fiction"/>
+<itunes:explicit>false</itunes:explicit>
+<itunes:type>serial</itunes:type>
+<podcast:locked>yes</podcast:locked>
+{chr(10).join(f for _, f in fiches)}
+</channel>
+</rss>
+"""
+    (SITE / "feed.xml").write_text(flux, "utf8")
+    pages_html(etat)
+
+
+STYLE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:#15132f;color:#f3eefc;font:17px/1.55 Georgia,serif}main{max-width:720px;margin:auto;padding:28px 18px 60px}
+h1{color:#ffd98a;font-size:34px;margin:.6em 0 .2em}h2{font-size:20px;color:#ffd98a;margin:0 0 4px}img{width:100%;border-radius:14px}
+a{color:#ffd98a}article{border-top:1px solid #3a3566;padding:18px 0}audio{width:100%}nav a{display:inline-block;margin:0 16px 8px 0}small{color:#bdb6dd}</style>"""
+
+
+def pages_html(etat):
+    e = html.escape
+    liens = "".join(f'<a href="{e(u)}">{e(k)}</a>' for k, u in REGLAGES["liens"].items() if u)
+    if REGLAGES["soutien"]:
+        liens += f'<a href="{e(REGLAGES["soutien"])}">Soutenir l\'aventure</a>'
+    eps = "".join(f'<article><h2>Chapitre {n} : {e(CHAPITRES[int(n)]["titre"])}</h2><p>{e(CHAPITRES[int(n)]["accroche"])}</p>'
+                  f'<audio controls preload="none" src="audio/{int(n):03d}.mp3"></audio></article>' for n in etat["sorties"])
+    if not eps:
+        eps = '<article><h2>Bande-annonce</h2><audio controls preload="none" src="audio/bande-annonce.mp3"></audio></article>'
+    (SITE / "index.html").write_text(
+        f'{STYLE}<title>{e(TITRE)}</title><meta name="description" content="{e(PRESENTATION)}"><link rel="alternate" type="application/rss+xml" href="feed.xml">'
+        f'<main><img src="pochette.jpg" alt="Pochette du podcast"><h1>{e(TITRE)}</h1><p>{e(PRESENTATION)}</p><nav>{liens}<a href="feed.xml">Flux RSS</a></nav>'
+        f'{eps}<small>{e(MENTION)} <a href="confidentialite.html">Confidentialité</a></small></main></html>', "utf8")
+    (SITE / "confidentialite.html").write_text(
+        f'{STYLE}<title>Confidentialité</title><main><h1>Confidentialité</h1><p>Ce site ne demande aucune information, ne pose aucun cookie et ne mesure pas '
+        f"l'audience. Il est hébergé par GitHub Pages, qui peut enregistrer l'adresse IP des visiteurs pour des raisons de sécurité.</p>"
+        f"<p>L'application qui publie nos vidéos sur YouTube, Instagram et Facebook n'agit que sur nos propres comptes. Elle ne collecte et ne conserve aucune "
+        f"donnée sur les personnes qui regardent ou écoutent.</p><p>Contact, ou demande de suppression : {e(REGLAGES['email'])}</p>"
+        f'<p><a href="./">Retour</a></p></main></html>', "utf8")
+
+
+# ---------------------------------------------------------------- vidéos
+
+def h(t):
+    t = max(t, 0)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def ass(chemin, L, H, styles, lignes):
+    s = "".join(f"Style: {nom},Bree Serif,{taille},{coul},&H0,&H0036141B,&H90000000,0,0,0,0,100,100,0,0,1,{bord},0,{pos},{marge},{marge},{mv},1\n"
+                for nom, taille, coul, bord, pos, marge, mv in styles)
+    d = "".join(f"Dialogue: 0,{h(a)},{h(b)},{st},,0,0,0,,{t}\n" for a, b, st, t in lignes)
+    chemin.write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {L}
+PlayResY: {H}
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+{s}
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+{d}""", "utf8")
+
+
+def insecables(t):
+    t = re.sub(r" ([!?:;»])", "\u00a0\\1", t.replace("« ", "«\u00a0"))
+    return t.replace("{", "(").replace("}", ")")
+
+
+X264 = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-g", "48", "-r", "24", "-an", "-video_track_timescale", "12288")
+
+
+def incruster(fichier_ass):
+    # chemins relatifs : les deux-points et apostrophes d'un chemin absolu casseraient le filtre
+    return f"ass={fichier_ass.relative_to(ICI).as_posix()}:fontsdir=ressources"
+
+
+def video_longue(n):
+    """Le chapitre entier en 16:9 : un passage avec le titre, puis le fond en boucle, sans tout ré-encoder."""
+    sortie = VIDEOS / f"chapitre_{n:03d}.mp4"
+    c, a = CHAPITRES[n], arc_de(n)
+    fond = ICI / "fonds" / f"arc_{a['num']}_long.mp4"
+    son = SITE / f"audio/{n:03d}.mp3"
+    duree = son.stat().st_size * 8 / DEBIT
+    t = VIDEOS / f"titre_{n:03d}.ass"
+    ass(t, 1920, 1080, [("N", 58, "&H008AD9FF", 5, 2, 120, 560), ("T", 104, "&H00D6F3FF", 7, 8, 160, 540)],
+        [(0.6, 7.5, "N", f"{{\\fad(600,900)}}Chapitre {n}"), (0.9, 7.5, "T", f"{{\\fad(600,900)}}{insecables(c['titre'])}")])
+    ffmpeg("-i", fond, "-vf", incruster(t), *X264, VIDEOS / "debut.mp4")
+    ffmpeg("-i", fond, *X264, VIDEOS / "boucle.mp4")
+    (VIDEOS / "liste.txt").write_text("file 'debut.mp4'\n" + "file 'boucle.mp4'\n" * int(duree // 24 + 1), "utf8")
+    ffmpeg("-f", "concat", "-i", VIDEOS / "liste.txt", "-i", son, "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+           "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-t", f"{duree:.2f}", "-movflags", "+faststart", sortie)
+    # miniature : le même titre, au moment où il est bien affiché
+    ffmpeg("-ss", "3", "-i", VIDEOS / "debut.mp4", "-frames:v", "1", "-vf", "scale=1280:720", "-q:v", "3", VIDEOS / f"miniature_{n:03d}.jpg")
+    return sortie
+
+
+def video_courte(n):
+    """L'extrait vertical : la fin du chapitre, sous-titrée, qui s'arrête sur le suspense."""
+    sortie = VIDEOS / f"extrait_{n:03d}.mp4"
+    e, c, a = EXTRAITS[n], CHAPITRES[n], arc_de(n)
+    d = e["fin"] - e["debut"]
+    t = VIDEOS / f"extrait_{n:03d}.ass"
+    ass(t, 1080, 1920, [("C", 38, "&H00FFE2E9", 3, 8, 60, 278), ("S", 72, "&H00D6F3FF", 6, 2, 100, 470), ("F", 46, "&H008AD9FF", 5, 2, 80, 372)],
+        [(0, d, "C", insecables(f"Chapitre {n} · {c['titre']}"))]
+        + [(x - e["debut"], y - e["debut"], "S", insecables(s)) for x, y, s in e["lignes"]]
+        + [(d - 5, d, "F", "{\\fad(400,0)}Le chapitre entier est en podcast")])
+    ffmpeg("-stream_loop", "-1", "-i", ICI / "fonds" / f"arc_{a['num']}_court.mp4", "-ss", e["debut"], "-i", ICI / f"audio/{n:03d}.mp3",
+           "-map", "0:v", "-map", "1:a", "-vf", incruster(t), "-af", f"afade=t=in:d=0.08,afade=t=out:st={d - .3:.2f}:d=0.3",
+           *(x for x in X264 if x != "-an"), "-flags", "+cgop", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2", "-t", f"{d:.2f}",
+           "-movflags", "+faststart", sortie)
+    return sortie
+
+
+# ---------------------------------------------------------------- réseau
+
+class Refus(Exception):
+    pass
+
+
+def appel(methode, url, corps=None, entetes=None, brut=False):
+    """Un appel HTTP. Les erreurs sont résumées sans jamais montrer l'adresse complète, qui peut contenir un jeton."""
+    entetes = dict(entetes or {})
+    if isinstance(corps, dict):
+        corps = urllib.parse.urlencode(corps).encode()
+    r = urllib.request.Request(url, data=corps, method=methode, headers=entetes)
+    lieu = urllib.parse.urlsplit(url)
+    ou = f"{methode} {lieu.hostname}{lieu.path}"
+    try:
+        with urllib.request.urlopen(r, timeout=600) as rep:
+            texte = rep.read()
+            return (rep, texte) if brut else json.loads(texte or b"{}")
+    except urllib.error.HTTPError as ex:
+        try:
+            err = json.loads(ex.read()).get("error", {})
+            msg = err.get("message", "") if isinstance(err, dict) else str(err)
+        except ValueError:
+            msg = ""
+        raise Refus(f"{ou} : {ex.code} {masquer(msg)}") from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as ex:
+        raise Refus(f"{ou} : {masquer(str(getattr(ex, 'reason', ex)))}") from None
+
+
+def masquer(t):
+    for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN", "META_JETON_PAGE"):
+        v = os.environ.get(k)
+        if v:
+            t = t.replace(v, "***")
+    return t
+
+
+class YouTube:
+    def __init__(self, etat):
+        self.etat = etat
+        j = appel("POST", GOOGLE_JETON, {"client_id": os.environ["YOUTUBE_CLIENT_ID"], "client_secret": os.environ["YOUTUBE_CLIENT_SECRET"],
+                                         "refresh_token": os.environ["YOUTUBE_REFRESH_TOKEN"], "grant_type": "refresh_token"})
+        self.e = {"Authorization": "Bearer " + j["access_token"]}
+
+    def json(self, methode, chemin, corps):
+        return appel(methode, GOOGLE + chemin, json.dumps(corps).encode(), {**self.e, "Content-Type": "application/json"})
+
+    def envoyer(self, fichier, titre, texte):
+        fiche = {"snippet": {"title": titre[:100], "description": texte, "categoryId": "24", "defaultLanguage": "fr", "defaultAudioLanguage": "fr",
+                             "tags": ["podcast enfant", "histoire pour enfants", "histoire du soir", "livre audio", "aventure", TITRE]},
+                 "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": True, "containsSyntheticMedia": True}}
+        taille = fichier.stat().st_size
+        rep, _ = appel("POST", GOOGLE + "/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", json.dumps(fiche).encode(),
+                       {**self.e, "Content-Type": "application/json; charset=UTF-8", "X-Upload-Content-Type": "video/mp4",
+                        "X-Upload-Content-Length": str(taille)}, brut=True)
+        with open(fichier, "rb") as f:
+            return appel("PUT", rep.headers["Location"], f, {**self.e, "Content-Type": "video/mp4", "Content-Length": str(taille)})["id"]
+
+    def long(self, n):
+        c = CHAPITRES[n]
+        v = self.envoyer(VIDEOS / f"chapitre_{n:03d}.mp4", f"Chapitre {n} : {c['titre']} | {TITRE}",
+                         f"{c['accroche']}\n\n{PRESENTATION}\n\nTous les chapitres : {BASE}/\n\n{MENTION}\n\n{MOTS}")
+        # rangement et miniature : utiles, mais un refus ici ne doit pas faire renvoyer la vidéo
+        try:
+            if not self.etat.get("liste_youtube"):
+                self.etat["liste_youtube"] = self.json("POST", "/youtube/v3/playlists?part=snippet,status", {
+                    "snippet": {"title": TITRE, "description": f"{PRESENTATION}\n\n{MENTION}", "defaultLanguage": "fr"}, "status": {"privacyStatus": "public"}})["id"]
+            self.json("POST", "/youtube/v3/playlistItems?part=snippet", {"snippet": {"playlistId": self.etat["liste_youtube"],
+                      "resourceId": {"kind": "youtube#video", "videoId": v}}})
+        except Refus as ex:
+            print("  liste de lecture :", ex)
+        try:
+            appel("POST", GOOGLE + f"/upload/youtube/v3/thumbnails/set?videoId={v}", (VIDEOS / f"miniature_{n:03d}.jpg").read_bytes(),
+                  {**self.e, "Content-Type": "image/jpeg"})
+        except Refus as ex:
+            print("  miniature :", ex)
+        return v
+
+    def court(self, n):
+        c = CHAPITRES[n]
+        entier = self.etat["envois"]["youtube"].get(str(n))
+        lien = f"https://youtu.be/{entier}" if entier else BASE + "/"
+        return self.envoyer(VIDEOS / f"extrait_{n:03d}.mp4", f"{c['titre']} | {TITRE}, chapitre {n}",
+                            f"{c['accroche']}\n\nLe chapitre entier : {lien}\n\n{MENTION}\n\n#shorts {MOTS}")
+
+
+class Meta:
+    def __init__(self):
+        self.j = os.environ["META_JETON_PAGE"]
+        self.e = {"Authorization": "Bearer " + self.j}
+        p = appel("GET", META + "/me?fields=id,instagram_business_account", entetes=self.e)
+        self.page = p["id"]
+        self.insta = p.get("instagram_business_account", {}).get("id")
+
+    @staticmethod
+    def legende(n):
+        c = CHAPITRES[n]
+        return f"{c['accroche']}\n\nChapitre {n} : {c['titre']}\nLe chapitre entier est en podcast, lien sur notre profil.\n\n{MENTION}\n\n{MOTS}"
+
+    def attendre(self, chemin, lire_etat_envoi):
+        for _ in range(40):
+            s = lire_etat_envoi(appel("GET", META + chemin, entetes=self.e))
+            if s == "ok":
+                return
+            if s != "attente":
+                raise Refus(f"traitement refusé : {s}")
+            time.sleep(PAUSE)
+        raise Refus("le traitement de la vidéo n'est pas terminé après dix minutes")
+
+    def instagram(self, n):
+        if not self.insta:
+            raise Refus("aucun compte Instagram professionnel n'est relié à la Page Facebook")
+        adresse = f"{BASE}/extraits/{n:03d}.mp4"
+        for essai in range(20):  # la mise en ligne du site prend parfois quelques minutes
+            try:
+                appel("HEAD", adresse)
+                break
+            except Refus:
+                if essai == 19:
+                    raise
+                time.sleep(PAUSE)
+        c = appel("POST", f"{META}/{self.insta}/media", {"media_type": "REELS", "video_url": adresse, "caption": self.legende(n),
+                                                         "share_to_feed": "true", "thumb_offset": "2500", "is_ai_generated": "true"}, self.e)["id"]
+        self.attendre(f"/{c}?fields=status_code", lambda r: {"FINISHED": "ok", "IN_PROGRESS": "attente"}.get(r.get("status_code"), str(r.get("status_code"))))
+        return appel("POST", f"{META}/{self.insta}/media_publish", {"creation_id": c}, self.e)["id"]
+
+    def facebook(self, n):
+        f = VIDEOS / f"extrait_{n:03d}.mp4"
+        v = appel("POST", f"{META}/{self.page}/video_reels", {"upload_phase": "start"}, self.e)["video_id"]
+        taille = str(f.stat().st_size)
+        with open(f, "rb") as o:
+            appel("POST", f"{META_ENVOI}/{v}", o, {"Authorization": "OAuth " + self.j, "offset": "0", "file_size": taille, "Content-Length": taille,
+                                                   "Content-Type": "application/octet-stream"})
+        appel("POST", f"{META}/{self.page}/video_reels", {"upload_phase": "finish", "video_id": v, "video_state": "PUBLISHED",
+                                                          "description": self.legende(n)}, self.e)
+        return v
+
+
+# ---------------------------------------------------------------- commandes
+
+def verifier(lance=True):
+    """Avant le lancement, seule la bande-annonce est publiée : le coffre peut encore être fermé."""
+    p = []
+    if not list((ICI / "ressources").glob("annonce.*")):
+        p.append("ressources/annonce.m4a manque : Apple exige que l'audio annonce les voix de synthèse")
+    if "A-REMPLIR" in REGLAGES["email"]:
+        p.append("reglages.json : l'adresse e-mail n'est pas remplie")
+    p += [f"ressources/{f} manque" for f in ("pochette.jpg", "bande-annonce.mp3") if not (ICI / "ressources" / f).exists()]
+    if lance and len(CHAPITRES) < 100:
+        p.append("le coffre des chapitres est fermé : ajouter le secret CLE_COFFRE dans les réglages du dépôt")
+        print("\n".join(p))
+        return 1
+    for a in ARCS if lance else ():
+        p += [f"{f} manque" for f in (f"fonds/arc_{a['num']}_long.mp4", f"fonds/arc_{a['num']}_court.mp4", f"ressources/arc_{a['num']}.jpg") if not (ICI / f).exists()]
+    for n in CHAPITRES if lance else ():
+        if not (ICI / f"audio/{n:03d}.mp3").exists():
+            p.append(f"audio/{n:03d}.mp3 manque")
+        if n not in EXTRAITS:
+            p.append(f"chapitre {n} : pas d'extrait")
+    print("\n".join(p) or "Tout est en place.")
+    return 1 if p else 0
+
+
+def preparer():
+    if verifier(maintenant().date().isoformat() >= REGLAGES["date_debut"]) and not os.environ.get("ESSAI"):
+        return 1
+    etat = lire_etat()
+    shutil.rmtree(VIDEOS, ignore_errors=True)
+    VIDEOS.mkdir()
+    nouveaux = ajouter_sorties(etat, maintenant())
+    print("Nouveaux chapitres :", ", ".join(map(str, nouveaux)) or "aucun")
+    actives = configurees()
+    print("Plateformes vidéo reliées :", ", ".join(actives) or "aucune")
+    courts = sorted({n for p in actives if p != "youtube" for n in en_attente(etat, p)})
+    for n in courts:
+        video_courte(n)
+    construire_site(etat, en_attente(etat, "instagram") if "instagram" in actives else [])
+    if "youtube" in actives:
+        for n in en_attente(etat, "youtube"):
+            video_longue(n)
+    ecrire_etat(etat)
+    return 0
+
+
+def diffuser():
+    etat = lire_etat()
+    actives = configurees()
+    rates = []
+    clients = {}
+    for p in PLATEFORMES:
+        if p not in actives:
+            continue
+        for n in en_attente(etat, p):
+            try:
+                if p in ("youtube", "shorts"):
+                    if "google" not in clients:
+                        clients["google"] = YouTube(etat)
+                    ident = clients["google"].long(n) if p == "youtube" else clients["google"].court(n)
+                else:
+                    if "meta" not in clients:
+                        clients["meta"] = Meta()
+                    ident = getattr(clients["meta"], p)(n)
+            except (Refus, KeyError, OSError) as ex:
+                rates.append(p)
+                print(f"ÉCHEC {p}, chapitre {n} : {masquer(str(ex))}")
+                break  # on garde l'ordre des chapitres, nouvel essai demain
+            etat["envois"][p][str(n)] = ident
+            ecrire_etat(etat)
+            print(f"{p} : chapitre {n} publié")
+    if rates:
+        print("À reprendre demain automatiquement :", ", ".join(rates))
+    return 1 if rates else 0
+
+
+if __name__ == "__main__":
+    os.chdir(ICI)
+    sys.exit({"verifier": verifier, "preparer": preparer, "diffuser": diffuser}[sys.argv[1]]())

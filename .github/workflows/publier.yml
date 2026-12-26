@@ -1,0 +1,56 @@
+name: Publier le chapitre du jour
+
+on:
+  schedule:
+    - cron: "23 16 * * *" # 17 h 23 à Paris en hiver, 18 h 23 en été
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["publier.py", "reglages.json", "ressources/**", ".github/workflows/publier.yml"]
+
+concurrency:
+  group: publication
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  publier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    env:
+      YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+      YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+      YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+      META_JETON_PAGE: ${{ secrets.META_JETON_PAGE }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Installer ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Ouvrir le coffre des chapitres
+        run: bash coffre.sh ouvrir
+        env:
+          CLE_COFFRE: ${{ secrets.CLE_COFFRE }}
+      - name: Préparer le site, le flux et les vidéos
+        run: python3 publier.py preparer
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          retention-days: 1
+      - name: Mettre le site et le flux en ligne
+        id: pages
+        uses: actions/deploy-pages@v5
+      - name: Noter la sortie
+        run: bash enregistrer.sh "Sortie du jour"
+      - name: Envoyer sur YouTube, Instagram et Facebook
+        run: python3 publier.py diffuser
+      - name: Noter les envois
+        if: always() && steps.pages.outcome == 'success'
+        run: bash enregistrer.sh "Envois du jour"
