@@ -1,8 +1,8 @@
-_site/
-_videos/
+/_site/
+/_videos/
 __pycache__/
-audio/
-fonds/
-donnees/*.json
-!donnees/etat.json
-ressources/arc_*.jpg
+/audio/
+/fonds/
+/donnees/*.json
+!/donnees/etat.json
+/ressources/arc_*.jpg
