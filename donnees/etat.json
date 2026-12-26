@@ -1,5 +1,9 @@
 {
- "sorties": {},
+ "sorties": {
+  "1": "2026-12-26T10:07:54+00:00",
+  "2": "2026-12-26T10:08:54+00:00",
+  "3": "2026-12-26T10:09:54+00:00"
+ },
  "envois": {
   "youtube": {},
   "shorts": {},
@@ -9,5 +13,7 @@
  "liste_youtube": "PLcCbxXM4-lpo",
  "bande_annonce": "2026-12-26T00:31:03+00:00",
  "bande_annonce_youtube": "AGANoW_gUpA",
- "a_ranger": []
+ "a_ranger": [],
+ "lancement": "2026-12-26",
+ "lien_apple": "https://podcasts.apple.com/fr/podcast/id6852278043"
 }
