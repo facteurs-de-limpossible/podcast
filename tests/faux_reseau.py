@@ -11,6 +11,8 @@ JOURNAL, PANNES = [], set()
 
 
 class H(BaseHTTPRequestHandler):
+    apple = False  # le podcast est-il validé par Apple ?
+
     def log_message(self, *a):
         pass
 
@@ -37,6 +39,8 @@ class H(BaseHTTPRequestHandler):
         for motif in PANNES:
             if motif in p:
                 return self.rep({"error": {"message": "panne simulée jeton-secret-meta"}}, 400)
+        if p.startswith("/lookup"):
+            return self.rep({"results": [{"collectionId": r["apple_id"]}] if H.apple else []})
         if p == "/token":
             return self.rep({"access_token": "acces"})
         if p.startswith("/upload/youtube/v3/videos"):
@@ -60,7 +64,7 @@ U = f"http://127.0.0.1:{s.server_port}"
 r = json.loads((D / "reglages.json").read_text("utf8"))
 r["site"] = U + "/site"
 (D / "reglages.json").write_text(json.dumps(r), "utf8")
-ENV = {**os.environ, "BASE_GOOGLE": U, "BASE_GOOGLE_JETON": U + "/token", "BASE_META": U, "BASE_META_ENVOI": U + "/fb", "PAUSE": "0", "ESSAI": "1",
+ENV = {**os.environ, "BASE_APPLE": U, "BASE_GOOGLE": U, "BASE_GOOGLE_JETON": U + "/token", "BASE_META": U, "BASE_META_ENVOI": U + "/fb", "PAUSE": "0", "ESSAI": "1",
        "YOUTUBE_CLIENT_ID": "ci", "YOUTUBE_CLIENT_SECRET": "secret-yt", "YOUTUBE_REFRESH_TOKEN": "refresh", "META_JETON_PAGE": "jeton-secret-meta",
        "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
 
@@ -82,24 +86,36 @@ def jour(date, attendu=0):
 
 
 (D / "donnees/etat.json").unlink(missing_ok=True)
-e, _ = jour("2027-01-08")
+e, t = jour("2027-01-08")
+assert e["bande_annonce_youtube"] and list(e["envois"]["youtube"]) == []
 assert not e["sorties"] and "bande-annonce" in (D / "_site/feed.xml").read_text("utf8")
-PANNES.add("media_publish")
+assert not e.get("a_ranger")
+assert "pas encore validé" in t and not e.get("lancement")
+PANNES.add("/lookup")
+e, t = jour("2027-01-09")
+assert "Apple ne répond pas" in t and not e["sorties"]
+PANNES.clear()
+H.apple = True
+PANNES.update({"media_publish", "/playlistItems"})
 e, t = jour("2027-01-11", 1)
 assert list(e["sorties"]) == ["1", "2", "3"] and list(e["envois"]["youtube"]) == ["1", "2", "3"] and not e["envois"]["instagram"]
 assert list(e["envois"]["facebook"]) == ["1"] and "***" in t
+assert len(e["a_ranger"]) == 3  # liste de lecture en panne : les vidéos sont parties, le rangement attend
 v = next(j for j in JOURNAL if j[1].startswith("/upload/youtube/v3/videos"))
 f = json.loads(v[3])
 assert f["status"]["selfDeclaredMadeForKids"] is True and f["status"]["containsSyntheticMedia"] is True
 PANNES.clear()
 e, _ = jour("2027-01-11")  # deuxième passage le même jour : rien de nouveau, seulement la reprise d'Instagram
-assert len(e["sorties"]) == 3 and list(e["envois"]["instagram"]) == ["1"]
+assert len(e["sorties"]) == 3 and list(e["envois"]["instagram"]) == ["1"] and not e["a_ranger"]
 assert sum(j[1].startswith("/upload/youtube/v3/videos") for j in JOURNAL) == 1  # un seul extrait, aucun chapitre renvoyé
 e, _ = jour("2027-01-12")
+assert len(e["sorties"]) == 3  # mardi : pas de chapitre
+e, _ = jour("2027-01-13")
 assert len(e["sorties"]) == 4 and list(e["envois"]["youtube"]) == ["1", "2", "3", "4"]
 m = next(j for j in JOURNAL if j[1] == "/IG/media")
 assert b"is_ai_generated=true" in m[3] and b"media_type=REELS" in m[3]
 assert not [j for j in JOURNAL if "jeton" in j[1]], "un jeton est passé dans une adresse"
 flux = (D / "_site/feed.xml").read_text("utf8")
 assert len(re.findall("<item>", flux)) == 5
+assert e["lancement"] == "2027-01-11" and "podcasts.apple.com/fr/podcast/id" in (D / "_site/index.html").read_text("utf8")
 print("ESSAI À BLANC RÉUSSI")

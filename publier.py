@@ -46,6 +46,7 @@ GOOGLE = os.environ.get("BASE_GOOGLE", "https://www.googleapis.com")
 GOOGLE_JETON = os.environ.get("BASE_GOOGLE_JETON", "https://oauth2.googleapis.com/token")
 META = os.environ.get("BASE_META", "https://graph.facebook.com/v27.0")
 META_ENVOI = os.environ.get("BASE_META_ENVOI", "https://rupload.facebook.com/video-upload/v27.0")
+APPLE = os.environ.get("BASE_APPLE", "https://itunes.apple.com")
 PAUSE = float(os.environ.get("PAUSE", "15"))
 
 
@@ -95,12 +96,35 @@ def maintenant():
 
 # ---------------------------------------------------------------- calendrier
 
+def date_debut(etat):
+    """Le jour du lancement, ou "" s'il n'est pas encore connu.
+
+    "date_debut" (reglages.json) : une date, ou "apple" pour démarrer dès que le podcast apparaît dans le catalogue public d'Apple."""
+    if REGLAGES["date_debut"] != "apple":
+        return REGLAGES["date_debut"]
+    if not etat.get("lancement"):
+        try:
+            r = appel("GET", f"{APPLE}/lookup?id={REGLAGES['apple_id']}&country=fr")
+        except (Refus, ValueError) as ex:
+            print("Apple ne répond pas, nouvel essai au prochain passage :", ex)
+            return ""
+        fiche_apple = next((x for x in r.get("results", []) if x.get("collectionId") == REGLAGES["apple_id"]), None)
+        if not fiche_apple:
+            print("Apple n'a pas encore validé le podcast : seule la bande-annonce est en ligne.")
+            return ""
+        print("Apple a validé le podcast : c'est le jour du lancement !")
+        etat["lancement"] = maintenant().date().isoformat()
+        etat["lien_apple"] = f"https://podcasts.apple.com/fr/podcast/id{REGLAGES['apple_id']}"
+    return etat["lancement"]
+
+
 def ajouter_sorties(etat, t):
     """Trois chapitres le premier jour, puis un à chaque jour prévu (reglages.json, "rythme"). Un jour manqué est rattrapé le lendemain.
 
     "rythme" : une liste de jours, ["mercredi", "samedi"], ou un nombre de jours entre deux chapitres, 4."""
     jour = t.date()
-    if jour.isoformat() < REGLAGES["date_debut"]:
+    debut = date_debut(etat)
+    if not debut or jour.isoformat() < debut:
         return []
     fait = len(etat["sorties"])
     if fait:
@@ -526,9 +550,12 @@ def verifier(lance=True):
 
 
 def preparer():
-    if verifier(maintenant().date().isoformat() >= REGLAGES["date_debut"]) and not os.environ.get("ESSAI"):
-        return 1
     etat = lire_etat()
+    debut = date_debut(etat)
+    if verifier(bool(debut) and maintenant().date().isoformat() >= debut) and not os.environ.get("ESSAI"):
+        return 1
+    if etat.get("lien_apple") and not REGLAGES["liens"].get("Apple Podcasts"):
+        REGLAGES["liens"]["Apple Podcasts"] = etat["lien_apple"]
     shutil.rmtree(VIDEOS, ignore_errors=True)
     VIDEOS.mkdir()
     nouveaux = ajouter_sorties(etat, maintenant())
