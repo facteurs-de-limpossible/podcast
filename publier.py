@@ -64,6 +64,7 @@ def lire_etat():
 
 
 def ecrire_etat(e):
+    ETAT.parent.mkdir(exist_ok=True)
     tmp = ETAT.with_suffix(".tmp")
     tmp.write_text(json.dumps(e, ensure_ascii=False, indent=1), "utf8")
     tmp.replace(ETAT)
