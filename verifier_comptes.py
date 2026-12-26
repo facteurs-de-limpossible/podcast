@@ -36,6 +36,23 @@ def main():
         print("Chaîne :", c["snippet"]["title"], c["snippet"].get("customUrl"), "| visibilité :", s.get("privacyStatus"),
               "| vidéos de plus de 15 min :", s.get("longUploadsStatus"), "| pour enfants :", s.get("selfDeclaredMadeForKids", s.get("madeForKids")))
 
+    # ce que le robot a déjà envoyé
+    acces = {"Authorization": "Bearer " + j["access_token"]}
+    with open("donnees/etat.json", encoding="utf8") as f:
+        etat = json.load(f)
+    ids = [x for x in (etat.get("bande_annonce_youtube"), *list(etat["envois"]["youtube"].values())[-20:], *list(etat["envois"]["shorts"].values())[-20:]) if x]
+    if ids:
+        r = lire("https://www.googleapis.com/youtube/v3/videos?part=snippet,status,contentDetails&id=" + ",".join(ids), entetes=acces)
+        for v in r.get("items", []):
+            s = v["status"]
+            print("Vidéo :", v["id"], v["snippet"]["title"], v["contentDetails"].get("duration"), "|", s.get("privacyStatus"), s.get("uploadStatus"),
+                  s.get("rejectionReason", ""), "| enfants :", s.get("madeForKids"), "| IA signalée :", s.get("containsSyntheticMedia"),
+                  "| miniatures :", ",".join(v["snippet"].get("thumbnails", {})))
+        print(len(r.get("items", [])), "vidéo(s) trouvée(s) sur", len(ids))
+    if etat.get("liste_youtube"):
+        r = lire("https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=50&playlistId=" + etat["liste_youtube"], entetes=acces)
+        print("Liste de lecture :", etat["liste_youtube"], [x["contentDetails"]["videoId"] for x in r.get("items", [])])
+
 
 if __name__ == "__main__":
     main()
