@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 90
     environment:
       name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+      url: ${{ steps.pages.outputs.page_url || steps.pages2.outputs.page_url }}
     env:
       YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
@@ -42,15 +42,28 @@ jobs:
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
+          name: site-${{ github.run_attempt }}
           path: _site
           retention-days: 1
       - name: Mettre le site et le flux en ligne
         id: pages
+        continue-on-error: true # GitHub a parfois une panne passagère : deuxième essai juste après
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: site-${{ github.run_attempt }}
+      - name: Attendre avant le deuxième essai
+        if: steps.pages.outcome == 'failure'
+        run: sleep 60
+      - name: Mettre en ligne, deuxième essai
+        id: pages2
+        if: steps.pages.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: site-${{ github.run_attempt }}
       - name: Noter la sortie
         run: bash enregistrer.sh "Sortie du jour"
       - name: Envoyer sur YouTube, Instagram et Facebook
         run: python3 publier.py diffuser
       - name: Noter les envois
-        if: always() && steps.pages.outcome == 'success'
+        if: always() && (steps.pages.outcome == 'success' || steps.pages2.outcome == 'success')
         run: bash enregistrer.sh "Envois du jour"
