@@ -20,6 +20,10 @@ def youtube(etat):
                                      "refresh_token": os.environ["YOUTUBE_REFRESH_TOKEN"], "grant_type": "refresh_token"})
     acces = {"Authorization": "Bearer " + j["access_token"]}
     chaine = appel("GET", GOOGLE + "/youtube/v3/channels?part=statistics&mine=true", entetes=acces)["items"][0]["statistics"]
+    try:
+        print("JOURS", json.dumps(par_jour(acces, "2026-12-26", dt.date.today().isoformat())))
+    except Refus as ex:
+        print("Analytics :", masquer(str(ex)))
     longues, courtes = etat["envois"]["youtube"], etat["envois"]["shorts"]
     ids = [x for x in (etat.get("bande_annonce_youtube"), *longues.values(), *courtes.values()) if x]
     vues, titres = {}, {}
@@ -30,6 +34,13 @@ def youtube(etat):
     chapitres = [{"n": int(k), "titre": re.sub(r"^Chapitre \d+ : ", "", titres.get(longues.get(k), "")).split(" | ")[0], "video": longues.get(k),
                   "entier": vues.get(longues.get(k)), "extrait": vues.get(courtes.get(k))} for k in etat["sorties"]]
     return {"abonnes": int(chaine.get("subscriberCount", 0)), "vues": sum(vues.values())}, chapitres
+
+
+def par_jour(acces, debut, fin):
+    """Vues et abonnés gagnés chaque jour (YouTube Analytics, qui a deux à trois jours de retard)."""
+    r = appel("GET", "https://youtubeanalytics.googleapis.com/v2/reports?ids=channel%3D%3DMINE&metrics=views,subscribersGained,subscribersLost"
+              f"&dimensions=day&sort=day&startDate={debut}&endDate={fin}", entetes=acces)
+    return {j: {"vues": v, "abonnes": g - p} for j, v, g, p in r.get("rows", [])}
 
 
 def deezer():
