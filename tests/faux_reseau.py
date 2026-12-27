@@ -117,6 +117,7 @@ e, _ = jour("2027-01-13")
 assert len(e["sorties"]) == 4 and list(e["envois"]["youtube"]) == ["1", "2", "3", "4"]
 m = next(j for j in JOURNAL if j[1] == "/IG/media")
 assert b"is_ai_generated=true" in m[3] and b"media_type=REELS" in m[3]
+assert b"cover_url=" in m[3] and (D / "_site/extraits/003.jpg").stat().st_size > 50_000
 assert not [j for j in JOURNAL if "jeton" in j[1]], "un jeton est passé dans une adresse"
 flux = (D / "_site/feed.xml").read_text("utf8")
 assert len(re.findall("<item>", flux)) == 5

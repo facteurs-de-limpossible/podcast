@@ -224,6 +224,7 @@ def construire_site(etat, extraits_heberges):
                                    dt.datetime.fromisoformat(date), im, episodeType="full", episode=n, season=1)))
     for n in extraits_heberges:
         shutil.copy(VIDEOS / f"extrait_{n:03d}.mp4", SITE / f"extraits/{n:03d}.mp4")
+        shutil.copy(vignette(n), SITE / f"extraits/{n:03d}.jpg")
     fiches.sort(key=lambda x: x[0], reverse=True)
     flux = f"""<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:podcast="https://podcastindex.org/namespace/1.0">
@@ -378,6 +379,27 @@ def video_courte(n):
     return sortie
 
 
+# centre du cadrage vertical dans l'image carrée de chaque arc (mêmes cadrages que les fonds animés)
+CADRAGE = {"1": .445, "2": .50, "bis": .79, "3": .50, "4": .61, "5": .50, "6": .52, "7": .47, "8": .50}
+
+
+def vignette(n):
+    """L'image de couverture de l'extrait sur Instagram.
+
+    La grille du profil est en 3:4 : elle coupe 240 pixels en haut et en bas d'une image 9:16. Tout le texte reste donc entre 280 et 1640."""
+    a, c = arc_de(n), CHAPITRES[n]
+    t = VIDEOS / f"vignette_{n:03d}.ass"
+    ass(t, 1080, 1920, [("P", 70, "&H008AD9FF", 6, 8, 60, 290), ("T", 104, "&H00D6F3FF", 8, 2, 90, 300)],
+        ([] if a["num"] == "4" else [(0, 9, "P", "Les Facteurs de l'Impossible")])  # arc 4 : le visage de Lino est juste dessous
+        + [(0, 9, "T", f"{{\\fs68\\c&H8AD9FF&}}Chapitre {n}\\N{{\\r}}{insecables(c['titre'])}")])
+    voile = "max(clip((620-Y)/620,0,1)*0.8,clip((Y-980)/460,0,1)*0.86)"
+    melange = ":".join(f"{k}='{k}(X,Y)*(1-{voile})+{v}*{voile}'" for k, v in (("r", 14), ("g", 16), ("b", 40)))
+    sortie = VIDEOS / f"vignette_{n:03d}.jpg"
+    ffmpeg("-i", ICI / f"ressources/arc_{a['num']}.jpg", "-frames:v", "1", "-vf",
+           f"scale=1920:1920,crop=1080:1920:{CADRAGE[a['num']]}*iw-540:0,format=gbrp,geq={melange},{incruster(t)},format=yuvj420p", "-q:v", "2", sortie)
+    return sortie
+
+
 # ---------------------------------------------------------------- réseau
 
 class Refus(Exception):
@@ -514,7 +536,8 @@ class Meta:
     def instagram(self, n):
         if not self.insta:
             raise Refus("aucun compte Instagram professionnel n'est relié à la Page Facebook")
-        return self.publier(f"{BASE}/extraits/{n:03d}.mp4", {"media_type": "REELS", "caption": self.legende(n), "share_to_feed": "true", "thumb_offset": "2500"})
+        return self.publier(f"{BASE}/extraits/{n:03d}.mp4", {"media_type": "REELS", "caption": self.legende(n), "share_to_feed": "true",
+                                                                    "cover_url": f"{BASE}/extraits/{n:03d}.jpg"})
 
     def accueil(self, i, texte):
         """Une des images de bienvenue, pour que le profil ne soit pas vide."""
