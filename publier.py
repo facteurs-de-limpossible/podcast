@@ -246,12 +246,17 @@ def construire_site(etat, extraits_heberges):
 STYLE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{margin:0;background:#15132f;color:#f3eefc;font:17px/1.55 Georgia,serif}main{max-width:720px;margin:auto;padding:28px 18px 60px}
 h1{color:#ffd98a;font-size:34px;margin:.6em 0 .2em}h2{font-size:20px;color:#ffd98a;margin:0 0 4px}img{width:100%;border-radius:14px}
-a{color:#ffd98a}article{border-top:1px solid #3a3566;padding:18px 0}audio{width:100%}nav a{display:inline-block;margin:0 16px 8px 0}small{color:#bdb6dd}</style>"""
+a{color:#ffd98a}article{border-top:1px solid #3a3566;padding:18px 0}audio{width:100%}nav a{display:inline-block;margin:0 16px 8px 0}small{color:#bdb6dd}
+header{text-align:center}header img{width:min(54vw,250px)}header h1{font-size:28px}header p{margin:.2em 0 1em}
+.liens a{display:block;margin:0 auto 12px;max-width:430px;box-sizing:border-box;padding:14px;border-radius:30px;border:2px solid #ffd98a;text-align:center;text-decoration:none;font-size:19px}
+.liens a:first-child{background:#ffd98a;color:#15132f;font-weight:bold}</style>"""
 
 
 def pages_html(etat):
     e = html.escape
-    liens = "".join(f'<a href="{e(u)}">{e(k)}</a>' for k, u in REGLAGES["liens"].items() if u)
+    ordre = {"Spotify": 0, "Apple Podcasts": 1, "Deezer": 2, "YouTube": 3}
+    liens = "".join(f'<a href="{e(u)}">{"Suivre sur" if k in ("Instagram", "Facebook") else "Écouter sur"} {e(k)}</a>'
+                    for k, u in sorted(REGLAGES["liens"].items(), key=lambda x: ordre.get(x[0], 9)) if u)
     aide = "".join(f'<a href="{e(u)}">{e(k)}</a>' for k, u in REGLAGES["soutien"].items() if u)
     if aide:
         aide = f"<article><h2>Pour les parents</h2><p>Le podcast est gratuit. Si vous voulez nous aider à continuer :</p><nav>{aide}</nav></article>"
@@ -261,8 +266,9 @@ def pages_html(etat):
         eps = '<article><h2>Bande-annonce</h2><audio controls preload="none" src="audio/bande-annonce.mp3"></audio></article>'
     (SITE / "index.html").write_text(
         f'{STYLE}<title>{e(TITRE)}</title><meta name="description" content="{e(PRESENTATION)}"><link rel="alternate" type="application/rss+xml" href="feed.xml">'
-        f'<main><img src="pochette.jpg" alt="Pochette du podcast"><h1>{e(TITRE)}</h1><p>{e(PRESENTATION)}</p><nav>{liens}<a href="feed.xml">Flux RSS</a></nav>'
-        f'{aide}{eps}<small>{e(MENTION)} <a href="confidentialite.html">Confidentialité</a></small></main></html>', "utf8")
+        f'<main><header><img src="pochette.jpg" alt="Pochette du podcast"><h1>{e(TITRE)}</h1><p>La grande aventure audio en famille, dès 7 ans</p></header>'
+        f'<div class="liens">{liens}</div><p>{e(PRESENTATION)}</p>'
+        f'{aide}{eps}<small>{e(MENTION)} <a href="confidentialite.html">Confidentialité</a> · <a href="feed.xml">Flux RSS</a></small></main></html>', "utf8")
     (SITE / "confidentialite.html").write_text(
         f'{STYLE}<title>Confidentialité</title><main><h1>Confidentialité</h1><p>Ce site ne demande aucune information, ne pose aucun cookie et ne mesure pas '
         f"l'audience. Il est hébergé par GitHub Pages, qui peut enregistrer l'adresse IP des visiteurs pour des raisons de sécurité.</p>"
