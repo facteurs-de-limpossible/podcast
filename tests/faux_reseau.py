@@ -71,7 +71,7 @@ ENV = {**os.environ, "BASE_APPLE": U, "BASE_GOOGLE": U, "BASE_GOOGLE_JETON": U +
        "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
 
 
-def jour(date, attendu=0):
+def jour(date, attendu=0, accueil=0):
     JOURNAL.clear()
     sortie = ""
     for c in ("preparer", "diffuser"):
@@ -82,6 +82,7 @@ def jour(date, attendu=0):
             assert code == 0, sortie
     assert code == attendu, sortie
     assert "secret" not in sortie, "un jeton apparaît dans le journal"
+    assert sum(b"image_url" in j[3] for j in JOURNAL) == accueil, sortie
     e = json.loads((D / "donnees/etat.json").read_text("utf8"))
     print(date, "sortis", list(e["sorties"]), {k: list(v) for k, v in e["envois"].items()}, flush=True)
     return e, sortie
@@ -99,7 +100,7 @@ assert "Apple ne répond pas" in t and not e["sorties"]
 PANNES.clear()
 H.apple = True
 PANNES.update({"media_publish", "/playlistItems"})
-e, t = jour("2027-01-11", 1)
+e, t = jour("2027-01-11", 1, accueil=1)
 assert list(e["sorties"]) == ["1", "2", "3"] and list(e["envois"]["youtube"]) == ["1", "2", "3"] and not e["envois"]["instagram"]
 assert list(e["envois"]["facebook"]) == ["1"] and "***" in t
 assert len(e["a_ranger"]) == 3  # liste de lecture en panne : les vidéos sont parties, le rangement attend
@@ -107,7 +108,7 @@ v = next(j for j in JOURNAL if j[1].startswith("/upload/youtube/v3/videos"))
 f = json.loads(v[3])
 assert f["status"]["selfDeclaredMadeForKids"] is True and f["status"]["containsSyntheticMedia"] is True
 PANNES.clear()
-e, _ = jour("2027-01-11")  # deuxième passage le même jour : rien de nouveau, seulement la reprise d'Instagram
+e, _ = jour("2027-01-11", accueil=3)  # deuxième passage le même jour : rien de nouveau, seulement la reprise d'Instagram
 assert len(e["sorties"]) == 3 and list(e["envois"]["instagram"]) == ["1"] and not e["a_ranger"]
 assert sum(j[1].startswith("/upload/youtube/v3/videos") for j in JOURNAL) == 1  # un seul extrait, aucun chapitre renvoyé
 e, _ = jour("2027-01-12")
@@ -125,5 +126,6 @@ avant = len(e["envois"]["facebook"])
 e, _ = jour("2027-01-14")
 assert len(e["envois"]["facebook"]) == avant and len(e["envois"]["instagram"]) == 4
 assert any(j[1] == "/ig/IGSEUL/media_publish" for j in JOURNAL) and not [j for j in JOURNAL if j[1].startswith(("/me", "/PAGE"))]
+assert len(e["accueil"]) == 3 and not (D / "_site/accueil").exists()
 assert e["lancement"] == "2027-01-11" and "podcasts.apple.com/fr/podcast/id" in (D / "_site/index.html").read_text("utf8")
 print("ESSAI À BLANC RÉUSSI")

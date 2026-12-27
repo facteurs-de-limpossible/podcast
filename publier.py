@@ -60,6 +60,7 @@ REGLAGES = lire("reglages.json")
 CHAPITRES = {c["n"]: c for c in lire("donnees/chapitres.json", [])}
 ARCS = lire("donnees/arcs.json", [])
 EXTRAITS = {int(k): v for k, v in lire("donnees/extraits.json", {}).items()}
+ACCUEIL = lire("ressources/accueil/legendes.json", [])
 BASE = REGLAGES["site"].rstrip("/")
 
 
@@ -198,6 +199,9 @@ def construire_site(etat, extraits_heberges):
     for d in ("audio", "images", "extraits"):
         (SITE / d).mkdir(parents=True)
     shutil.copy(ICI / "ressources/pochette.jpg", SITE / "pochette.jpg")
+    if "accueil" in extraits_heberges:
+        shutil.copytree(ICI / "ressources/accueil", SITE / "accueil", ignore=shutil.ignore_patterns("*.json"))
+        extraits_heberges = [n for n in extraits_heberges if n != "accueil"]
     intro = annonce()
     fiches = []
 
@@ -510,7 +514,15 @@ class Meta:
     def instagram(self, n):
         if not self.insta:
             raise Refus("aucun compte Instagram professionnel n'est relié à la Page Facebook")
-        adresse = f"{BASE}/extraits/{n:03d}.mp4"
+        return self.publier(f"{BASE}/extraits/{n:03d}.mp4", {"media_type": "REELS", "caption": self.legende(n), "share_to_feed": "true", "thumb_offset": "2500"})
+
+    def accueil(self, i, texte):
+        """Une des images de bienvenue, pour que le profil ne soit pas vide."""
+        if not self.insta:
+            raise Refus("aucun compte Instagram professionnel n'est relié")
+        return self.publier(f"{BASE}/accueil/{i}.jpg", {"caption": texte})
+
+    def publier(self, adresse, champs):
         for essai in range(20):  # la mise en ligne du site prend parfois quelques minutes
             try:
                 appel("HEAD", adresse)
@@ -519,8 +531,8 @@ class Meta:
                 if essai == 19:
                     raise
                 time.sleep(PAUSE)
-        c = appel("POST", f"{self.racine}/{self.insta}/media", {"media_type": "REELS", "video_url": adresse, "caption": self.legende(n),
-                                                         "share_to_feed": "true", "thumb_offset": "2500", "is_ai_generated": "true"}, self.e)["id"]
+        media = "video_url" if champs.get("media_type") else "image_url"
+        c = appel("POST", f"{self.racine}/{self.insta}/media", {**champs, media: adresse, "is_ai_generated": "true"}, self.e)["id"]
         self.attendre(f"/{c}?fields=status_code", lambda r: {"FINISHED": "ok", "IN_PROGRESS": "attente"}.get(r.get("status_code"), str(r.get("status_code"))))
         return appel("POST", f"{self.racine}/{self.insta}/media_publish", {"creation_id": c}, self.e)["id"]
 
@@ -595,7 +607,7 @@ def preparer():
     courts = sorted({n for p in actives if p != "youtube" for n in en_attente(etat, p)})
     for n in courts:
         video_courte(n)
-    construire_site(etat, en_attente(etat, "instagram") if "instagram" in actives else [])
+    construire_site(etat, en_attente(etat, "instagram") + (["accueil"] if len(etat.get("accueil", [])) < len(ACCUEIL) else []) if "instagram" in actives else [])
     if "youtube" in actives:
         if not etat.get("bande_annonce_youtube") and ARCS:
             # sans la phrase d'annonce, qui va changer : une vidéo YouTube ne se remplace pas ; les voix IA sont signalées par l'étiquette et la description
@@ -641,6 +653,11 @@ def diffuser():
                     acces = InstagramSeul if p == "instagram" and os.environ.get("INSTAGRAM_JETON") else Meta
                     if acces not in clients:
                         clients[acces] = acces()
+                    if p == "instagram":
+                        for i in range(len(etat.get("accueil", [])), len(ACCUEIL)):
+                            etat.setdefault("accueil", []).append(clients[acces].accueil(i + 1, ACCUEIL[i]))
+                            ecrire_etat(etat)
+                            print(f"instagram : image de bienvenue {i + 1} publiée")
                     ident = getattr(clients[acces], p)(n)
             except (Refus, KeyError, OSError) as ex:
                 rates.append(p)
