@@ -20,3 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 verifier_comptes.py
+      - name: Chiffres du tableau de bord
+        run: |
+          git fetch -q --depth 1 origin main && git checkout -q FETCH_HEAD -- donnees/etat.json reglages.json
+          python3 stats.py
