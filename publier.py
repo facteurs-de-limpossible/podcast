@@ -537,13 +537,21 @@ class Meta:
 
 
 class InstagramSeul(Meta):
-    """Instagram relié directement, sans Page Facebook. Ce jeton-là expire au bout de 60 jours."""
-    racine = INSTAGRAM
+    """Instagram relié directement, sans Page Facebook.
+
+    Meta délivre deux sortes de jetons : « IG… » (graph.instagram.com, 60 jours) ou « EAA… » (connexion unifiée,
+    graph.facebook.com), qui demande en plus le numéro du compte : "instagram_id" dans reglages.json."""
 
     def __init__(self):
         self.j = os.environ["INSTAGRAM_JETON"]
         self.e = {"Authorization": "Bearer " + self.j}
-        self.insta = appel("GET", INSTAGRAM + "/me?fields=user_id,username", entetes=self.e).get("user_id")
+        if self.j.startswith("EAA"):
+            self.insta = REGLAGES.get("instagram_id")
+            if not self.insta:
+                raise Refus("reglages.json : il manque instagram_id, le numéro du compte Instagram")
+        else:
+            self.racine = INSTAGRAM
+            self.insta = appel("GET", INSTAGRAM + "/me?fields=user_id,username", entetes=self.e).get("user_id")
 
 
 # ---------------------------------------------------------------- commandes
