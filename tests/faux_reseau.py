@@ -121,7 +121,7 @@ assert not [j for j in JOURNAL if "jeton" in j[1]], "un jeton est passé dans un
 flux = (D / "_site/feed.xml").read_text("utf8")
 assert len(re.findall("<item>", flux)) == 5
 # Instagram seul, sans Page Facebook
-ENV["META_JETON_PAGE"], ENV["INSTAGRAM_JETON"] = "", "jeton-secret-insta"
+ENV["META_JETON_PAGE"], ENV["INSTAGRAM_JETON"] = "", "IG-jeton-secret-insta"
 avant = len(e["envois"]["facebook"])
 e, _ = jour("2027-01-14")
 assert len(e["envois"]["facebook"]) == avant and len(e["envois"]["instagram"]) == 4

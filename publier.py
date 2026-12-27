@@ -555,9 +555,12 @@ class InstagramSeul(Meta):
     graph.facebook.com), qui demande en plus le numéro du compte : "instagram_id" dans reglages.json."""
 
     def __init__(self):
-        self.j = os.environ["INSTAGRAM_JETON"]
+        self.j = "".join(os.environ["INSTAGRAM_JETON"].split()).strip("\"'")  # un copier-coller ajoute parfois des espaces
         self.e = {"Authorization": "Bearer " + self.j}
-        if self.j.startswith("EAA"):
+        if not self.j.startswith("IG"):
+            if not self.j.startswith("EAA") or len(self.j) < 60:
+                debut = "bon" if self.j.startswith("EAA") else "inattendu"  # jamais le jeton lui-même : le journal est public
+                print(f"INSTAGRAM_JETON semble mal copié : début {debut}, {len(self.j)} caractères{', que des chiffres' if self.j.isdigit() else ''}")
             self.insta = REGLAGES.get("instagram_id")
             if not self.insta:
                 raise Refus("reglages.json : il manque instagram_id, le numéro du compte Instagram")
