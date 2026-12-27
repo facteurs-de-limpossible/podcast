@@ -48,6 +48,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/site/"):
             f = D / "_site" / p[6:]
             return self.rep({}, 200 if f.is_file() else 404)
+        if p.startswith("/ig/me"):
+            return self.rep({"user_id": "IGSEUL", "username": "essai"})
         if p.startswith("/me"):
             return self.rep({"id": "PAGE", "instagram_business_account": {"id": "IG"}})
         if "status_code" in p:
@@ -64,7 +66,7 @@ U = f"http://127.0.0.1:{s.server_port}"
 r = json.loads((D / "reglages.json").read_text("utf8"))
 r["site"] = U + "/site"
 (D / "reglages.json").write_text(json.dumps(r), "utf8")
-ENV = {**os.environ, "BASE_APPLE": U, "BASE_GOOGLE": U, "BASE_GOOGLE_JETON": U + "/token", "BASE_META": U, "BASE_META_ENVOI": U + "/fb", "PAUSE": "0", "ESSAI": "1",
+ENV = {**os.environ, "BASE_APPLE": U, "BASE_GOOGLE": U, "BASE_GOOGLE_JETON": U + "/token", "BASE_META": U, "BASE_INSTAGRAM": U + "/ig", "BASE_META_ENVOI": U + "/fb", "PAUSE": "0", "ESSAI": "1",
        "YOUTUBE_CLIENT_ID": "ci", "YOUTUBE_CLIENT_SECRET": "secret-yt", "YOUTUBE_REFRESH_TOKEN": "refresh", "META_JETON_PAGE": "jeton-secret-meta",
        "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}
 
@@ -117,5 +119,11 @@ assert b"is_ai_generated=true" in m[3] and b"media_type=REELS" in m[3]
 assert not [j for j in JOURNAL if "jeton" in j[1]], "un jeton est passé dans une adresse"
 flux = (D / "_site/feed.xml").read_text("utf8")
 assert len(re.findall("<item>", flux)) == 5
+# Instagram seul, sans Page Facebook
+ENV["META_JETON_PAGE"], ENV["INSTAGRAM_JETON"] = "", "jeton-secret-insta"
+avant = len(e["envois"]["facebook"])
+e, _ = jour("2027-01-14")
+assert len(e["envois"]["facebook"]) == avant and len(e["envois"]["instagram"]) == 4
+assert any(j[1] == "/ig/IGSEUL/media_publish" for j in JOURNAL) and not [j for j in JOURNAL if j[1].startswith(("/me", "/PAGE"))]
 assert e["lancement"] == "2027-01-11" and "podcasts.apple.com/fr/podcast/id" in (D / "_site/index.html").read_text("utf8")
 print("ESSAI À BLANC RÉUSSI")

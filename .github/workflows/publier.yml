@@ -29,6 +29,7 @@ jobs:
       YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
       YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
       META_JETON_PAGE: ${{ secrets.META_JETON_PAGE }}
+      INSTAGRAM_JETON: ${{ secrets.INSTAGRAM_JETON }}
     steps:
       - uses: actions/checkout@v7
       - name: Installer ffmpeg

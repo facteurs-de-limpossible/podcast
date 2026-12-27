@@ -46,6 +46,7 @@ GOOGLE = os.environ.get("BASE_GOOGLE", "https://www.googleapis.com")
 GOOGLE_JETON = os.environ.get("BASE_GOOGLE_JETON", "https://oauth2.googleapis.com/token")
 META = os.environ.get("BASE_META", "https://graph.facebook.com/v27.0")
 META_ENVOI = os.environ.get("BASE_META_ENVOI", "https://rupload.facebook.com/video-upload/v27.0")
+INSTAGRAM = os.environ.get("BASE_INSTAGRAM", "https://graph.instagram.com/v27.0")
 APPLE = os.environ.get("BASE_APPLE", "https://itunes.apple.com")
 PAUSE = float(os.environ.get("PAUSE", "15"))
 
@@ -154,8 +155,10 @@ def configurees():
     p = []
     if all(os.environ.get(k) for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")):
         p += ["youtube", "shorts"]
+    if os.environ.get("INSTAGRAM_JETON") or os.environ.get("META_JETON_PAGE"):
+        p += ["instagram"]
     if os.environ.get("META_JETON_PAGE"):
-        p += ["instagram", "facebook"]
+        p += ["facebook"]
     return p
 
 
@@ -401,7 +404,7 @@ def appel(methode, url, corps=None, entetes=None, brut=False):
 
 
 def masquer(t):
-    for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN", "META_JETON_PAGE"):
+    for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN", "META_JETON_PAGE", "INSTAGRAM_JETON"):
         v = os.environ.get(k)
         if v:
             t = t.replace(v, "***")
@@ -479,6 +482,9 @@ class YouTube:
 
 
 class Meta:
+    """Instagram et Facebook, avec le jeton de la Page."""
+    racine = META
+
     def __init__(self):
         self.j = os.environ["META_JETON_PAGE"]
         self.e = {"Authorization": "Bearer " + self.j}
@@ -493,7 +499,7 @@ class Meta:
 
     def attendre(self, chemin, lire_etat_envoi):
         for _ in range(40):
-            s = lire_etat_envoi(appel("GET", META + chemin, entetes=self.e))
+            s = lire_etat_envoi(appel("GET", self.racine + chemin, entetes=self.e))
             if s == "ok":
                 return
             if s != "attente":
@@ -513,10 +519,10 @@ class Meta:
                 if essai == 19:
                     raise
                 time.sleep(PAUSE)
-        c = appel("POST", f"{META}/{self.insta}/media", {"media_type": "REELS", "video_url": adresse, "caption": self.legende(n),
+        c = appel("POST", f"{self.racine}/{self.insta}/media", {"media_type": "REELS", "video_url": adresse, "caption": self.legende(n),
                                                          "share_to_feed": "true", "thumb_offset": "2500", "is_ai_generated": "true"}, self.e)["id"]
         self.attendre(f"/{c}?fields=status_code", lambda r: {"FINISHED": "ok", "IN_PROGRESS": "attente"}.get(r.get("status_code"), str(r.get("status_code"))))
-        return appel("POST", f"{META}/{self.insta}/media_publish", {"creation_id": c}, self.e)["id"]
+        return appel("POST", f"{self.racine}/{self.insta}/media_publish", {"creation_id": c}, self.e)["id"]
 
     def facebook(self, n):
         f = VIDEOS / f"extrait_{n:03d}.mp4"
@@ -528,6 +534,16 @@ class Meta:
         appel("POST", f"{META}/{self.page}/video_reels", {"upload_phase": "finish", "video_id": v, "video_state": "PUBLISHED",
                                                           "description": self.legende(n)}, self.e)
         return v
+
+
+class InstagramSeul(Meta):
+    """Instagram relié directement, sans Page Facebook. Ce jeton-là expire au bout de 60 jours."""
+    racine = INSTAGRAM
+
+    def __init__(self):
+        self.j = os.environ["INSTAGRAM_JETON"]
+        self.e = {"Authorization": "Bearer " + self.j}
+        self.insta = appel("GET", INSTAGRAM + "/me?fields=user_id,username", entetes=self.e).get("user_id")
 
 
 # ---------------------------------------------------------------- commandes
@@ -614,9 +630,10 @@ def diffuser():
                         clients["google"] = YouTube(etat)
                     ident = clients["google"].long(n) if p == "youtube" else clients["google"].court(n)
                 else:
-                    if "meta" not in clients:
-                        clients["meta"] = Meta()
-                    ident = getattr(clients["meta"], p)(n)
+                    acces = InstagramSeul if p == "instagram" and os.environ.get("INSTAGRAM_JETON") else Meta
+                    if acces not in clients:
+                        clients[acces] = acces()
+                    ident = getattr(clients[acces], p)(n)
             except (Refus, KeyError, OSError) as ex:
                 rates.append(p)
                 print(f"ÉCHEC {p}, chapitre {n} : {masquer(str(ex))}")
