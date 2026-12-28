@@ -365,6 +365,10 @@ def video_large(nom, arc, son, surtitre, titre):
 def video_courte(n):
     """L'extrait vertical : la fin du chapitre, sous-titrée, qui s'arrête sur le suspense."""
     sortie = VIDEOS / f"extrait_{n:03d}.mp4"
+    anime = ICI / f"clips/{n:03d}.mp4"  # un clip animé, monté à part, remplace l'extrait fabriqué ici
+    if anime.exists():
+        shutil.copy(anime, sortie)
+        return sortie
     e, c, a = EXTRAITS[n], CHAPITRES[n], arc_de(n)
     d = e["fin"] - e["debut"]
     t = VIDEOS / f"extrait_{n:03d}.ass"
