@@ -399,8 +399,12 @@ def vignette(n):
     voile = "max(clip((620-Y)/620,0,1)*0.8,clip((Y-980)/460,0,1)*0.86)"
     melange = ":".join(f"{k}='{k}(X,Y)*(1-{voile})+{v}*{voile}'" for k, v in (("r", 14), ("g", 16), ("b", 40)))
     sortie = VIDEOS / f"vignette_{n:03d}.jpg"
-    ffmpeg("-i", ICI / f"ressources/arc_{a['num']}.jpg", "-frames:v", "1", "-vf",
-           f"scale=1920:1920,crop=1080:1920:{CADRAGE[a['num']]}*iw-540:0,format=gbrp,geq={melange},{incruster(t)},format=yuvj420p", "-q:v", "2", sortie)
+    image = ICI / f"clips/{n:03d}.jpg"  # une image du clip animé, sinon l'illustration de l'arc
+    cadre = "scale=1080:1920"
+    if not image.exists():
+        image, cadre = ICI / f"ressources/arc_{a['num']}.jpg", f"scale=1920:1920,crop=1080:1920:{CADRAGE[a['num']]}*iw-540:0"
+    ffmpeg("-i", image, "-frames:v", "1", "-vf",
+           f"{cadre},format=gbrp,geq={melange},{incruster(t)},format=yuvj420p", "-q:v", "2", sortie)
     return sortie
 
 
