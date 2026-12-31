@@ -403,7 +403,7 @@ def vignette(n):
     if not image.exists():
         image, cadre = ICI / f"ressources/arc_{a['num']}.jpg", f"scale=1920:1920,crop=1080:1920:{CADRAGE[a['num']]}*iw-540:0"
         if a["num"] in ("4", "7"):  # un visage tout en haut : on descend l'image pour laisser la place au logo
-            cadre += ",pad=1080:2150:0:230,crop=1080:1920:0:0,format=gbrp,fillborders=top=230:mode=mirror"
+            cadre += ",pad=1080:2220:0:300,crop=1080:1920:0:0,format=gbrp,fillborders=top=300:mode=mirror,fillborders=top=70:mode=mirror"
     ffmpeg("-i", image, "-i", ICI / "ressources/logo.png", "-frames:v", "1", "-filter_complex",
            f"[0]{cadre},format=gbrp,geq={melange},{incruster(t)}[f];[1]scale=780:-1:flags=lanczos[l];[f][l]overlay=(W-w)/2:262:format=gbrp,format=yuvj420p", "-q:v", "2", sortie)
     return sortie
